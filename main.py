@@ -101,38 +101,32 @@ def make_story(topic):
 
 
 
+
+# Track images already selected during this video.
+USED_COMMONS_IMAGES = set()
+
+
 def commons_image(query, number):
     headers = {
         "User-Agent": "ULKAZHCHA educational video project/1.0"
     }
 
-    # Try the original search and broader alternatives.
-    searches = [
+    search_terms = [
         query,
-        query.replace("Healthy", "").replace("healthy", "").strip(),
-        "human anatomy scientific illustration",
-        "human body medical illustration",
-        "human silhouette anatomy",
-        "human body science illustration"
+        query + " photograph",
+        query + " scientific illustration",
+        query + " medical diagram",
+        query + " anatomy"
     ]
 
-    tried = set()
-
-    for search_term in searches:
-        search_term = search_term.strip()
-
-        if not search_term or search_term.lower() in tried:
-            continue
-
-        tried.add(search_term.lower())
-
+    for search_term in search_terms:
         params = {
             "action": "query",
             "format": "json",
             "generator": "search",
-            "gsrsearch": "filetype:bitmap " + search_term,
+            "gsrsearch": search_term,
             "gsrnamespace": 6,
-            "gsrlimit": 20,
+            "gsrlimit": 30,
             "prop": "imageinfo",
             "iiprop": "url|extmetadata",
             "iiurlwidth": 1200
@@ -152,18 +146,29 @@ def commons_image(query, number):
             ).get("pages", {}).values()
 
             for page in pages:
+                title = page.get("title", "")
                 info = (page.get("imageinfo") or [{}])[0]
+
                 url = info.get("thumburl") or info.get("url")
                 meta = info.get("extmetadata", {})
+                license_name = meta.get(
+                    "LicenseShortName", {}
+                ).get("value")
 
-                license_name = (
-                    meta.get("LicenseShortName", {}).get("value")
-                )
                 artist = meta.get(
                     "Artist", {}
                 ).get("value", "Artist not listed")
 
-                # Only accept files with identifiable license metadata.
+                # Reject images already used in this video.
+                image_id = (
+                    page.get("pageid"),
+                    url
+                )
+
+                if image_id in USED_COMMONS_IMAGES:
+                    continue
+
+                # Keep license verification.
                 if not url or not license_name:
                     continue
 
@@ -183,11 +188,19 @@ def commons_image(query, number):
                     path = OUT / f"source_{number}.jpg"
                     path.write_bytes(img.content)
 
-                    artist = re.sub("<[^>]+>", "", artist)
+                    USED_COMMONS_IMAGES.add(image_id)
+
+                    artist = re.sub(
+                        "<[^>]+>", "", artist
+                    )
 
                     credit = (
-                        f'{page.get("title")} | '
-                        f'{license_name} | {artist}'
+                        f"{title} | {license_name} | {artist}"
+                    )
+
+                    print(
+                        f"Scene {number + 1}: "
+                        f"{search_term} -> {title}"
                     )
 
                     return path, credit
@@ -199,9 +212,9 @@ def commons_image(query, number):
             continue
 
     raise RuntimeError(
-        "No image with identifiable license found after "
-        f"multiple searches for: {query}"
+        "No unique licensed image found for scene: " + query
     )
+
 
 def font(size):
     return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", size)
