@@ -176,23 +176,87 @@ async def make_voice(text):
     voice = os.getenv("TTS_VOICE", "en-US-ChristopherNeural")
     await edge_tts.Communicate(text, voice, rate="+3%").save(str(OUT / "voice.mp3"))
 
+
 def render(cards):
     clips = []
+
     for i, card in enumerate(cards):
         clip = OUT / f"clip_{i}.mp4"
-        vf = "scale=1200:2134,zoompan=z='min(zoom+0.00065,1.07)':d=275:s=1080x1920:fps=25,setsar=1,format=yuv420p"
-        run(["ffmpeg", "-y", "-loop", "1", "-i", str(card), "-t", "11",
-             "-vf", vf, "-r", "25", "-an", "-c:v", "libx264", "-preset", "veryfast", str(clip)])
+
+        # Alternate subtle camera movement between scenes.
+        if i % 2 == 0:
+            zoom = "min(zoom+0.00022,1.075)"
+            x_pos = "iw/2-(iw/zoom/2)"
+        else:
+            zoom = "min(zoom+0.00022,1.075)"
+            x_pos = "iw/2-(iw/zoom/2)+((iw-iw/zoom)*0.12)"
+
+        vf = (
+            "scale=1080:1920:force_original_aspect_ratio=increase,"
+            "crop=1080:1920,"
+            f"zoompan=z='{zoom}':"
+            f"x='{x_pos}':"
+            "y='ih/2-(ih/zoom/2)':"
+            "d=330:s=1080x1920:fps=30,"
+            "eq=contrast=1.05:saturation=1.08:brightness=0.01,"
+            "setsar=1,format=yuv420p"
+        )
+
+        run([
+            "ffmpeg", "-y",
+            "-loop", "1",
+            "-framerate", "30",
+            "-i", str(card),
+            "-t", "11",
+            "-vf", vf,
+            "-r", "30",
+            "-an",
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-crf", "19",
+            str(clip)
+        ])
+
         clips.append(clip)
+
     concat = OUT / "clips.txt"
-    concat.write_text("".join("file '" + str(p.resolve()) + "'\n" for p in clips))
+
+    concat.write_text(
+        "".join(
+            "file '" + str(p.resolve()) + "'\n"
+            for p in clips
+        )
+    )
+
     silent = OUT / "silent.mp4"
-    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat), "-c", "copy", str(silent)])
+
+    run([
+        "ffmpeg", "-y",
+        "-f", "concat",
+        "-safe", "0",
+        "-i", str(concat),
+        "-c", "copy",
+        str(silent)
+    ])
+
     final = OUT / "short.mp4"
-    run(["ffmpeg", "-y", "-i", str(silent), "-i", str(OUT / "voice.mp3"),
-         "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac",
-         "-shortest", "-movflags", "+faststart", str(final)])
+
+    run([
+        "ffmpeg", "-y",
+        "-i", str(silent),
+        "-i", str(OUT / "voice.mp3"),
+        "-map", "0:v",
+        "-map", "1:a",
+        "-c:v", "copy",
+        "-c:a", "aac",
+        "-b:a", "192k",
+        "-shortest",
+        "-movflags", "+faststart",
+        str(final)
+    ])
+
     return final
+
 
 def upload(video, story):
     data = json.loads(base64.b64decode(os.environ["YOUTUBE_TOKEN_B64"]).decode())
