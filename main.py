@@ -135,29 +135,21 @@ USED_COMMONS_IMAGES = set()
 
 
 def commons_image(query, number):
-
     headers = {
         "User-Agent": "ULKAZHCHA educational video project/1.0"
     }
 
+    # Search only for the current scene.
     search_terms = [
-    query,
-    query + " photograph",
-    query + " illustration",
-    query + " scientific illustration",
-    query + " educational image",
-    query + " museum photograph",
-    "goosebumps on human arm",
-    "human arm goose bumps",
-    "goose bumps skin",
-    "piloerection human skin",
-    "human skin texture",
-    "hair follicles human skin diagram",
-    "human forearm skin photograph"
-]
+        query,
+        query + " photograph",
+        query + " illustration",
+        query + " scientific illustration",
+        query + " educational image",
+        query + " museum photograph"
+    ]
 
     for search_term in search_terms:
-
         params = {
             "action": "query",
             "format": "json",
@@ -166,7 +158,7 @@ def commons_image(query, number):
             "gsrnamespace": 6,
             "gsrlimit": 50,
             "prop": "imageinfo",
-            "iiprop": "url|extmetadata",
+            "iiprop": "url|mime|extmetadata",
             "iiurlwidth": 1200
         }
 
@@ -177,7 +169,6 @@ def commons_image(query, number):
                 headers=headers,
                 timeout=30
             )
-
             response.raise_for_status()
 
             pages = response.json().get(
@@ -185,37 +176,23 @@ def commons_image(query, number):
             ).get("pages", {}).values()
 
             for page in pages:
-
                 title = page.get("title", "")
-
-                # Reject obvious multi-panel images.
                 title_check = title.lower()
 
                 rejected_terms = (
-                    "collage",
-                    "montage",
-                    "diptych",
-                    "triptych",
-                    "contact sheet",
-                    "split screen",
-                    "split-screen",
-                    "side by side",
-                    "comparison chart"
+                    "collage", "montage", "diptych", "triptych",
+                    "contact sheet", "split screen", "split-screen",
+                    "side by side", "comparison chart"
                 )
 
                 if any(term in title_check for term in rejected_terms):
                     continue
 
                 info = (page.get("imageinfo") or [{}])[0]
-
-                                url = info.get("thumburl") or info.get("url")
-
-                # Reject PDF files and other non-image files.
+                url = info.get("thumburl") or info.get("url")
                 mime_type = info.get("mime", "")
 
-                if not mime_type.startswith("image/"):
-                    continue
-
+                # Accept actual image files only.
                 if mime_type not in (
                     "image/jpeg",
                     "image/png",
@@ -224,27 +201,25 @@ def commons_image(query, number):
                 ):
                     continue
 
+                if not url:
+                    continue
+
                 meta = info.get("extmetadata", {})
 
                 license_name = meta.get(
                     "LicenseShortName", {}
                 ).get("value")
 
+                if not license_name:
+                    continue
+
                 artist = meta.get(
                     "Artist", {}
                 ).get("value", "Artist not listed")
 
-                image_id = (
-                    page.get("pageid"),
-                    url
-                )
+                image_id = (page.get("pageid"), url)
 
-                # Reject images already used in this video.
                 if image_id in USED_COMMONS_IMAGES:
-                    continue
-
-                # Keep license verification.
-                if not url or not license_name:
                     continue
 
                 try:
@@ -253,12 +228,18 @@ def commons_image(query, number):
                         headers=headers,
                         timeout=40
                     )
-
                     img.raise_for_status()
 
-                    if not img.headers.get(
+                    content_type = img.headers.get(
                         "content-type", ""
-                    ).startswith("image/"):
+                    ).split(";")[0].lower()
+
+                    if content_type not in (
+                        "image/jpeg",
+                        "image/png",
+                        "image/webp",
+                        "image/gif"
+                    ):
                         continue
 
                     path = OUT / f"source_{number}.jpg"
@@ -266,9 +247,7 @@ def commons_image(query, number):
 
                     USED_COMMONS_IMAGES.add(image_id)
 
-                    artist = re.sub(
-                        "<[^>]+>", "", artist
-                    )
+                    artist = re.sub("<[^>]+>", "", artist)
 
                     credit = (
                         f"{title} | {license_name} | {artist}"
@@ -290,7 +269,6 @@ def commons_image(query, number):
     raise RuntimeError(
         "No unique licensed image found for scene: " + query
     )
-
 
 def font(size):
     return ImageFont.truetype(
