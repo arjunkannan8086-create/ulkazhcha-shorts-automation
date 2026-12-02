@@ -23,20 +23,82 @@ def get_topic():
     index_file.write_text(str(index + 1))
     return rows[index]["topic"]
 
+
 def make_story(topic):
     genai.configure(api_key=os.environ["GEMINI_API_KEY"])
-    model = genai.GenerativeModel(os.getenv("GEMINI_MODEL", "gemini-2.5-flash"))
-    prompt = (
-        "Create an original, accurate English YouTube Short for a global audience about: " + topic +
-        ". Return ONLY JSON with keys title (under 65 chars), description (2 sentences and hashtags), "
-        "narration (90-110 spoken words), scenes (exactly 5 objects with search and caption), "
-        "fact_check_notes (array). Each search must be a Wikimedia Commons image search phrase. "
-        "Avoid invented statistics, medical advice, fake quotes and unsupported claims. "
-        "Make it a mini-story, not a generic list."
+
+    model = genai.GenerativeModel(
+        os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     )
+
+    prompt = (
+        "Create an original, scientifically accurate English YouTube Short "
+        "for a global audience about: " + topic + ". "
+
+        "Return ONLY valid JSON with these keys: "
+        "title (under 65 characters), "
+        "description (2 sentences and relevant hashtags), "
+        "narration (90-100 spoken words), "
+        "scenes (exactly 14 objects), "
+        "fact_check_notes (array). "
+
+        "Each of the 14 scene objects must contain: "
+        "search and caption. "
+
+        "VISUAL STORYTELLING RULES: "
+        "Divide the narration into 14 chronological visual moments. "
+        "Every scene must illustrate a different specific moment "
+        "or idea from the narration. "
+
+        "Each search must be a detailed, concrete Wikimedia Commons "
+        "image search phrase. Describe the actual subject, action, "
+        "environment or scientific concept to find. "
+
+        "Avoid generic searches such as human science, medical image "
+        "or anatomy. Use specific searches instead. "
+
+        "Do not repeat the same subject, image concept, camera view "
+        "or visual idea in different scenes. "
+
+        "Use a mixture of relevant historical photographs, "
+        "scientific illustrations, medical diagrams, microscopic "
+        "visuals and real-world photographs when appropriate "
+        "to the topic. "
+
+        "Every caption must be short, engaging and readable, "
+        "preferably 2-6 words. "
+
+        "The first scene must create curiosity immediately. "
+        "The middle scenes must progressively reveal the story. "
+        "The final scene must deliver the main discovery or "
+        "a memorable conclusion. "
+
+        "Keep the narration natural, engaging and easy to understand. "
+        "Make it a mini-documentary story, not a generic list. "
+
+        "Avoid invented statistics, fake quotations, medical advice "
+        "and unsupported claims. "
+        "Do not invent historical photographs or scientific evidence."
+    )
+
     raw = model.generate_content(prompt).text.strip()
-    raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.M).strip()
-    return json.loads(raw)
+
+    raw = re.sub(
+        r"^```(?:json)?|```$",
+        "",
+        raw,
+        flags=re.M
+    ).strip()
+
+    story = json.loads(raw)
+
+    if len(story.get("scenes", [])) != 14:
+        raise ValueError(
+            "Gemini must generate exactly 14 visual scenes."
+        )
+
+    return story
+
 
 
 def commons_image(query, number):
