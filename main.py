@@ -143,10 +143,10 @@ def commons_image(query, number):
     search_terms = [
     query,
     query + " photograph",
+    query + " illustration",
     query + " scientific illustration",
-    query + " diagram",
-    query + " medium shot",
-    query + " wide view",
+    query + " educational image",
+    query + " museum photograph",
     "goosebumps on human arm",
     "human arm goose bumps",
     "goose bumps skin",
@@ -164,7 +164,7 @@ def commons_image(query, number):
             "generator": "search",
             "gsrsearch": search_term,
             "gsrnamespace": 6,
-            "gsrlimit": 30,
+            "gsrlimit": 50,
             "prop": "imageinfo",
             "iiprop": "url|extmetadata",
             "iiurlwidth": 1200
@@ -209,6 +209,20 @@ def commons_image(query, number):
                 info = (page.get("imageinfo") or [{}])[0]
 
                 url = info.get("thumburl") or info.get("url")
+                mime_type = info.get("mime", "")
+
+# Accept actual image files only.
+if not mime_type.startswith("image/"):
+    continue
+
+# Reject unsupported image formats.
+if mime_type not in (
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif"
+):
+    continue
 
                 meta = info.get("extmetadata", {})
 
