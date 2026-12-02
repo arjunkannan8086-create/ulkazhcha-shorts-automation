@@ -348,7 +348,7 @@ def main():
     (OUT / "story.json").write_text(json.dumps(story, indent=2, ensure_ascii=False))
     (OUT / "fact_check_notes.txt").write_text("\n".join(story.get("fact_check_notes", [])))
     cards, credits = [], []
-    for i, scene in enumerate(story["scenes"][:5]):
+    for i, scene in enumerate(story["scenes"][:14]):
         image, credit = commons_image(scene["search"], i)
         credits.append(credit)
         cards.append(make_card(image, scene["caption"], i))
