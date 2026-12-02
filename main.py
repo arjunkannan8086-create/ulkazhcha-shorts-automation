@@ -112,6 +112,7 @@ def commons_image(query, number):
     }
 
     
+    
     search_terms = [
         query,
         query + " photograph",
@@ -126,7 +127,6 @@ def commons_image(query, number):
         "human anatomy scientific illustration"
     ]
 
-    ]
 
     for search_term in search_terms:
         params = {
