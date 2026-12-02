@@ -111,12 +111,21 @@ def commons_image(query, number):
         "User-Agent": "ULKAZHCHA educational video project/1.0"
     }
 
+    
     search_terms = [
         query,
         query + " photograph",
         query + " scientific illustration",
         query + " medical diagram",
-        query + " anatomy"
+        "human fingerprint",
+        "fingerprint pattern",
+        "fingerprint close up",
+        "fingerprint ridges",
+        "human skin fingerprint macro",
+        "scientific fingerprint illustration",
+        "human anatomy scientific illustration"
+    ]
+
     ]
 
     for search_term in search_terms:
