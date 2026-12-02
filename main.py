@@ -1,49 +1,3 @@
-import os
-import csv
-import json
-import re
-import base64
-import subprocess
-import textwrap
-import asyncio
-from pathlib import Path
-
-import requests
-import edge_tts
-import google.generativeai as genai
-
-from PIL import Image, ImageDraw, ImageFont
-from google.oauth2.credentials import Credentials
-from google.auth.transport.requests import Request
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaFileUpload
-
-
-OUT = Path("output")
-OUT.mkdir(exist_ok=True)
-
-W, H = 1080, 1920
-
-
-def run(args):
-    subprocess.run(args, check=True)
-
-
-def get_topic():
-    rows = list(csv.DictReader(open("topics.csv", encoding="utf-8")))
-
-    index_file = Path("topic_index.txt")
-    index = int(index_file.read_text()) if index_file.exists() else 0
-
-    if index >= len(rows):
-        raise RuntimeError(
-            "Topic queue exhausted. Add more rows to topics.csv."
-        )
-
-    index_file.write_text(str(index + 1))
-    return rows[index]["topic"]
-
-
 def make_story(topic):
     genai.configure(api_key=os.environ["GEMINI_API_KEY"])
 
@@ -124,8 +78,21 @@ def make_story(topic):
         "fact_check_notes"
     ]
 
-        for key in required_keys:
+    for key in required_keys:
         if key not in story:
+            raise ValueError("Gemini response is missing: " + key)
+
+    if len(story["scenes"]) != 14:
+        raise ValueError(
+            "Gemini must generate exactly 14 visual scenes."
+        )
+
+    for index, scene in enumerate(story["scenes"]):
+        if not scene.get("search") or not scene.get("caption"):
             raise ValueError(
-                "Gemini response is missing: " + key
+                f"Scene {index + 1} is missing search or caption."
             )
+
+    print("Story generated successfully:", story["title"])
+
+    return story
