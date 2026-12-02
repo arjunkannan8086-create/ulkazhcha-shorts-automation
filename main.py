@@ -208,21 +208,21 @@ def commons_image(query, number):
 
                 info = (page.get("imageinfo") or [{}])[0]
 
-                url = info.get("thumburl") or info.get("url")
+                                url = info.get("thumburl") or info.get("url")
+
+                # Reject PDF files and other non-image files.
                 mime_type = info.get("mime", "")
 
-# Accept actual image files only.
-if not mime_type.startswith("image/"):
-    continue
+                if not mime_type.startswith("image/"):
+                    continue
 
-# Reject unsupported image formats.
-if mime_type not in (
-    "image/jpeg",
-    "image/png",
-    "image/webp",
-    "image/gif"
-):
-    continue
+                if mime_type not in (
+                    "image/jpeg",
+                    "image/png",
+                    "image/webp",
+                    "image/gif"
+                ):
+                    continue
 
                 meta = info.get("extmetadata", {})
 
