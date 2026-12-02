@@ -259,7 +259,7 @@ def render(cards):
             f"zoompan=z='{zoom}':"
             f"x='{x_pos}':"
             "y='ih/2-(ih/zoom/2)':"
-            "d=330:s=1080x1920:fps=30,"
+            "d=90:s=1080x1920:fps=30,"
             "eq=contrast=1.05:saturation=1.08:brightness=0.01,"
             "setsar=1,format=yuv420p"
         )
@@ -269,7 +269,7 @@ def render(cards):
             "-loop", "1",
             "-framerate", "30",
             "-i", str(card),
-            "-t", "11",
+            "-t", "3",
             "-vf", vf,
             "-r", "30",
             "-an",
