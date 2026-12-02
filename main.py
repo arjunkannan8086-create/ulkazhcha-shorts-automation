@@ -55,84 +55,93 @@ def make_story(topic):
         "Create an original, scientifically accurate English YouTube Short "
         "for a global audience about: " + topic + ". "
 
-        "Return ONLY valid JSON with these keys: "
+        "Return ONLY valid JSON. Do not use Markdown code fences. "
+        "Do not include explanations outside the JSON. "
+
+        "Required JSON keys: "
         "title (under 65 characters), "
         "description (2 sentences and relevant hashtags), "
         "narration (90-100 spoken words), "
         "scenes (exactly 14 objects), "
         "fact_check_notes (array). "
 
-        "Each of the 14 scene objects must contain: "
-        "search and caption. "
+        "Each scene must contain search and caption. "
 
-        "VISUAL STORYTELLING RULES: "
         "Divide the narration into 14 chronological visual moments. "
-        "Every scene must illustrate a different specific moment "
-        "or idea from the narration. "
+        "Every scene must illustrate a different specific moment. "
 
-        "Each search must be a detailed, concrete Wikimedia Commons "
-        "image search phrase. Describe the actual subject, action, "
-        "environment or scientific concept to find. "
+        "Each search must be a detailed Wikimedia Commons image search phrase. "
+        "Use specific subjects, actions and environments. "
 
-        "Avoid generic searches such as human science, medical image "
-        "or anatomy. Use specific searches instead. "
+        "Prefer clear medium shots and wide shots. "
+        "Show the complete main subject. "
+        "Never request split screens, collages, montages, "
+        "contact sheets or multi-panel images. "
 
-        "Do not repeat the same subject, image concept, camera view "
-        "or visual idea in different scenes. "
+        "Do not repeat visual concepts between scenes. "
+        "Captions should be short, preferably 2-6 words. "
 
-        "Use a mixture of relevant historical photographs, "
-        "scientific illustrations, medical diagrams, microscopic "
-        "visuals and real-world photographs when appropriate "
-        "to the topic. "
-
-        "Every caption must be short, engaging and readable, "
-        "preferably 2-6 words. "
-
-        "The first scene must create curiosity immediately. "
-        "The middle scenes must progressively reveal the story. "
-        "The final scene must deliver the main discovery or "
-        "a memorable conclusion. "
-
-        "Keep the narration natural, engaging and easy to understand. "
-        "Make it a mini-documentary story, not a generic list. "
+        "Make it a mini-documentary story with a strong opening hook "
+        "and a memorable conclusion. "
 
         "Avoid invented statistics, fake quotations, medical advice "
         "and unsupported claims. "
-        "Do not invent historical photographs or scientific evidence. "
 
-        "VISUAL FRAMING: Choose clear images with the full main subject visible. "
-        "Prefer medium shots, wide shots and complete objects over extreme "
-        "close-ups or macro crops. "
-
-        "Never request split screens, collages, montages, diptychs, "
-        "contact sheets, side-by-side comparisons or multi-panel images. "
-
-        "Each scene must be one single, coherent image with one clear "
-        "visual focus."
+        "IMPORTANT: Escape all quotation marks, backslashes and "
+        "line breaks correctly inside JSON strings."
     )
 
     raw = model.generate_content(prompt).text.strip()
 
+    # Remove Markdown code fences if Gemini adds them.
     raw = re.sub(
-        r"^```(?:json)?|```$",
+        r"^```(?:json)?\s*|\s*```$",
         "",
         raw,
-        flags=re.M
+        flags=re.IGNORECASE
     ).strip()
 
-    story = json.loads(raw)
+    # Extract the JSON object if extra text appears around it.
+    start = raw.find("{")
+    end = raw.rfind("}")
 
-    if len(story.get("scenes", [])) != 14:
+    if start == -1 or end == -1 or end <= start:
+        raise ValueError("Gemini did not return a valid JSON object.")
+
+    raw = raw[start:end + 1]
+
+    try:
+        story = json.loads(raw)
+    except json.JSONDecodeError:
+        # Allow unescaped control characters inside generated strings.
+        story = json.loads(raw, strict=False)
+
+    required_keys = [
+        "title",
+        "description",
+        "narration",
+        "scenes",
+        "fact_check_notes"
+    ]
+
+    for key in required_keys:
+        if key not in story:
+            raise ValueError("Gemini response is missing: " + key)
+
+    if len(story["scenes"]) != 14:
         raise ValueError(
             "Gemini must generate exactly 14 visual scenes."
         )
 
+    for index, scene in enumerate(story["scenes"]):
+        if not scene.get("search") or not scene.get("caption"):
+            raise ValueError(
+                f"Scene {index + 1} is missing search or caption."
+            )
+
+    print("Story generated successfully:", story["title"])
+
     return story
-
-
-# Track images already selected during this video.
-USED_COMMONS_IMAGES = set()
-
 
 def commons_image(query, number):
     headers = {
