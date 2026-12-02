@@ -1,0 +1,157 @@
+import os, csv, json, re, base64, subprocess, textwrap, asyncio
+from pathlib import Path
+import requests, edge_tts, google.generativeai as genai
+from PIL import Image, ImageDraw, ImageFont
+from google.oauth2.credentials import Credentials
+from google.auth.transport.requests import Request
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload
+
+OUT = Path("output")
+OUT.mkdir(exist_ok=True)
+W, H = 1080, 1920
+
+def run(args):
+    subprocess.run(args, check=True)
+
+def get_topic():
+    rows = list(csv.DictReader(open("topics.csv", encoding="utf-8")))
+    index_file = Path("topic_index.txt")
+    index = int(index_file.read_text()) if index_file.exists() else 0
+    if index >= len(rows):
+        raise RuntimeError("Topic queue exhausted. Add more rows to topics.csv.")
+    index_file.write_text(str(index + 1))
+    return rows[index]["topic"]
+
+def make_story(topic):
+    genai.configure(api_key=os.environ["GEMINI_API_KEY"])
+    model = genai.GenerativeModel(os.getenv("GEMINI_MODEL", "gemini-2.5-flash"))
+    prompt = (
+        "Create an original, accurate English YouTube Short for a global audience about: " + topic +
+        ". Return ONLY JSON with keys title (under 65 chars), description (2 sentences and hashtags), "
+        "narration (90-110 spoken words), scenes (exactly 5 objects with search and caption), "
+        "fact_check_notes (array). Each search must be a Wikimedia Commons image search phrase. "
+        "Avoid invented statistics, medical advice, fake quotes and unsupported claims. "
+        "Make it a mini-story, not a generic list."
+    )
+    raw = model.generate_content(prompt).text.strip()
+    raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.M).strip()
+    return json.loads(raw)
+
+def commons_image(query, number):
+    params = {
+        "action":"query", "format":"json", "generator":"search",
+        "gsrsearch":"filetype:bitmap " + query, "gsrnamespace":6,
+        "gsrlimit":10, "prop":"imageinfo", "iiprop":"url|extmetadata", "iiurlwidth":1200
+    }
+    response = requests.get("https://commons.wikimedia.org/w/api.php", params=params,
+        headers={"User-Agent":"ULKAZHCHA educational video project"}, timeout=30)
+    response.raise_for_status()
+    pages = response.json().get("query", {}).get("pages", {}).values()
+    for page in pages:
+        info = (page.get("imageinfo") or [{}])[0]
+        url = info.get("thumburl") or info.get("url")
+        meta = info.get("extmetadata", {})
+        license_name = meta.get("LicenseShortName", {}).get("value")
+        artist = meta.get("Artist", {}).get("value", "Artist not listed")
+        if url and license_name:
+            img = requests.get(url, headers={"User-Agent":"ULKAZHCHA educational video project"}, timeout=40)
+            if img.ok and img.headers.get("content-type", "").startswith("image/"):
+                path = OUT / f"source_{number}.jpg"
+                path.write_bytes(img.content)
+                artist = re.sub("<[^>]+>", "", artist)
+                return path, f'{page.get("title")} | {license_name} | {artist}'
+    raise RuntimeError("No image with identifiable license found for: " + query)
+
+def font(size):
+    return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", size)
+
+def make_card(source, caption, number):
+    im = Image.open(source).convert("RGB")
+    ratio = W / H
+    if im.width / im.height > ratio:
+        new_w = int(im.height * ratio)
+        left = (im.width - new_w) // 2
+        im = im.crop((left, 0, left + new_w, im.height))
+    else:
+        new_h = int(im.width / ratio)
+        top = max(0, (im.height - new_h) // 2)
+        im = im.crop((0, top, im.width, top + new_h))
+    im = im.resize((W, H), Image.Resampling.LANCZOS).convert("RGBA")
+    shade = Image.new("RGBA", (W, H))
+    draw = ImageDraw.Draw(shade)
+    for y in range(1120, H):
+        draw.line((0, y, W, y), fill=(0, 0, 0, int(220 * (y - 1120) / (H - 1120))))
+    im = Image.alpha_composite(im, shade)
+    draw = ImageDraw.Draw(im)
+    draw.rounded_rectangle((55, 65, 440, 145), radius=24, fill=(255, 205, 0, 240))
+    draw.text((78, 85), f"ULKAZHCHA  {number + 1}/5", font=font(28), fill="black")
+    y = H - 430
+    for line in textwrap.wrap(caption.upper(), 25)[:3]:
+        draw.text((65, y), line, font=font(62), fill="white", stroke_width=3, stroke_fill="black")
+        y += 78
+    out = OUT / f"card_{number}.jpg"
+    im.convert("RGB").save(out, quality=92)
+    return out
+
+async def make_voice(text):
+    voice = os.getenv("TTS_VOICE", "en-US-ChristopherNeural")
+    await edge_tts.Communicate(text, voice, rate="+3%").save(str(OUT / "voice.mp3"))
+
+def render(cards):
+    clips = []
+    for i, card in enumerate(cards):
+        clip = OUT / f"clip_{i}.mp4"
+        vf = "scale=1200:2134,zoompan=z='min(zoom+0.00065,1.07)':d=275:s=1080x1920:fps=25,setsar=1,format=yuv420p"
+        run(["ffmpeg", "-y", "-loop", "1", "-i", str(card), "-t", "11",
+             "-vf", vf, "-r", "25", "-an", "-c:v", "libx264", "-preset", "veryfast", str(clip)])
+        clips.append(clip)
+    concat = OUT / "clips.txt"
+    concat.write_text("".join("file '" + str(p.resolve()) + "'\n" for p in clips))
+    silent = OUT / "silent.mp4"
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat), "-c", "copy", str(silent)])
+    final = OUT / "short.mp4"
+    run(["ffmpeg", "-y", "-i", str(silent), "-i", str(OUT / "voice.mp3"),
+         "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac",
+         "-shortest", "-movflags", "+faststart", str(final)])
+    return final
+
+def upload(video, story):
+    data = json.loads(base64.b64decode(os.environ["YOUTUBE_TOKEN_B64"]).decode())
+    creds = Credentials.from_authorized_user_info(data, scopes=["https://www.googleapis.com/auth/youtube.upload"])
+    if creds.expired and creds.refresh_token:
+        creds.refresh(Request())
+    youtube = build("youtube", "v3", credentials=creds)
+    body = {
+        "snippet": {
+            "title": story["title"][:100],
+            "description": story["description"] + "\n\nImage credits are provided in the production artifact.",
+            "tags": ["human body facts", "science facts", "ULKAZHCHA", "shorts"],
+            "categoryId": "27"
+        },
+        "status": {
+            "privacyStatus": os.getenv("UPLOAD_PRIVACY", "private"),
+            "selfDeclaredMadeForKids": False
+        }
+    }
+    result = youtube.videos().insert(part="snippet,status", body=body,
+        media_body=MediaFileUpload(str(video), mimetype="video/mp4", resumable=True)).execute()
+    (OUT / "upload.txt").write_text("video_id=" + result.get("id", "") + "\n")
+
+def main():
+    topic = get_topic()
+    story = make_story(topic)
+    (OUT / "story.json").write_text(json.dumps(story, indent=2, ensure_ascii=False))
+    (OUT / "fact_check_notes.txt").write_text("\n".join(story.get("fact_check_notes", [])))
+    cards, credits = [], []
+    for i, scene in enumerate(story["scenes"][:5]):
+        image, credit = commons_image(scene["search"], i)
+        credits.append(credit)
+        cards.append(make_card(image, scene["caption"], i))
+    (OUT / "credits.txt").write_text("\n".join(credits))
+    asyncio.run(make_voice(story["narration"]))
+    video = render(cards)
+    upload(video, story)
+
+if __name__ == "__main__":
+    main()
