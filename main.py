@@ -141,13 +141,20 @@ def commons_image(query, number):
     }
 
     search_terms = [
-        query,
-        query + " photograph",
-        query + " scientific illustration",
-        query + " diagram",
-        query + " medium shot",
-        query + " wide view"
-    ]
+    query,
+    query + " photograph",
+    query + " scientific illustration",
+    query + " diagram",
+    query + " medium shot",
+    query + " wide view",
+    "goosebumps on human arm",
+    "human arm goose bumps",
+    "goose bumps skin",
+    "piloerection human skin",
+    "human skin texture",
+    "hair follicles human skin diagram",
+    "human forearm skin photograph"
+]
 
     for search_term in search_terms:
 
