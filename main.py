@@ -124,5 +124,8 @@ def make_story(topic):
         "fact_check_notes"
     ]
 
-    for key in required_keys:
+        for key in required_keys:
         if key not in story:
+            raise ValueError(
+                "Gemini response is missing: " + key
+            )
