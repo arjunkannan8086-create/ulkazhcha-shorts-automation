@@ -1,0 +1,63 @@
+
+name: ULKAZHCHA Shorts
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 3 * * *"
+    - cron: "30 14 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ulkazhcha-short-pipeline
+  cancel-in-progress: false
+
+jobs:
+  make-short:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Install Python packages
+        run: pip install -r requirements.txt
+
+      - name: Generate and upload private Short
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          YOUTUBE_TOKEN_B64: ${{ secrets.YOUTUBE_TOKEN_B64 }}
+          UPLOAD_PRIVACY: private
+          GEMINI_MODEL: gemini-2.5-flash
+        run: python main.py
+
+      - name: Save topic queue position
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add topic_index.txt
+          git commit -m "Advance topic queue" || true
+          git push
+
+      - name: Save production files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ulkazhcha-short-${{ github.run_number }}
+          path: output/
+          if-no-files-found: warn
+          retention-days: 7
