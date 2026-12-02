@@ -38,30 +38,108 @@ def make_story(topic):
     raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.M).strip()
     return json.loads(raw)
 
+
 def commons_image(query, number):
-    params = {
-        "action":"query", "format":"json", "generator":"search",
-        "gsrsearch":"filetype:bitmap " + query, "gsrnamespace":6,
-        "gsrlimit":10, "prop":"imageinfo", "iiprop":"url|extmetadata", "iiurlwidth":1200
+    headers = {
+        "User-Agent": "ULKAZHCHA educational video project/1.0"
     }
-    response = requests.get("https://commons.wikimedia.org/w/api.php", params=params,
-        headers={"User-Agent":"ULKAZHCHA educational video project"}, timeout=30)
-    response.raise_for_status()
-    pages = response.json().get("query", {}).get("pages", {}).values()
-    for page in pages:
-        info = (page.get("imageinfo") or [{}])[0]
-        url = info.get("thumburl") or info.get("url")
-        meta = info.get("extmetadata", {})
-        license_name = meta.get("LicenseShortName", {}).get("value")
-        artist = meta.get("Artist", {}).get("value", "Artist not listed")
-        if url and license_name:
-            img = requests.get(url, headers={"User-Agent":"ULKAZHCHA educational video project"}, timeout=40)
-            if img.ok and img.headers.get("content-type", "").startswith("image/"):
-                path = OUT / f"source_{number}.jpg"
-                path.write_bytes(img.content)
-                artist = re.sub("<[^>]+>", "", artist)
-                return path, f'{page.get("title")} | {license_name} | {artist}'
-    raise RuntimeError("No image with identifiable license found for: " + query)
+
+    # Try the original search and broader alternatives.
+    searches = [
+        query,
+        query.replace("Healthy", "").replace("healthy", "").strip(),
+        "human anatomy scientific illustration",
+        "human body medical illustration",
+        "human silhouette anatomy",
+        "human body science illustration"
+    ]
+
+    tried = set()
+
+    for search_term in searches:
+        search_term = search_term.strip()
+
+        if not search_term or search_term.lower() in tried:
+            continue
+
+        tried.add(search_term.lower())
+
+        params = {
+            "action": "query",
+            "format": "json",
+            "generator": "search",
+            "gsrsearch": "filetype:bitmap " + search_term,
+            "gsrnamespace": 6,
+            "gsrlimit": 20,
+            "prop": "imageinfo",
+            "iiprop": "url|extmetadata",
+            "iiurlwidth": 1200
+        }
+
+        try:
+            response = requests.get(
+                "https://commons.wikimedia.org/w/api.php",
+                params=params,
+                headers=headers,
+                timeout=30
+            )
+            response.raise_for_status()
+
+            pages = response.json().get(
+                "query", {}
+            ).get("pages", {}).values()
+
+            for page in pages:
+                info = (page.get("imageinfo") or [{}])[0]
+                url = info.get("thumburl") or info.get("url")
+                meta = info.get("extmetadata", {})
+
+                license_name = (
+                    meta.get("LicenseShortName", {}).get("value")
+                )
+                artist = meta.get(
+                    "Artist", {}
+                ).get("value", "Artist not listed")
+
+                # Only accept files with identifiable license metadata.
+                if not url or not license_name:
+                    continue
+
+                try:
+                    img = requests.get(
+                        url,
+                        headers=headers,
+                        timeout=40
+                    )
+                    img.raise_for_status()
+
+                    if not img.headers.get(
+                        "content-type", ""
+                    ).startswith("image/"):
+                        continue
+
+                    path = OUT / f"source_{number}.jpg"
+                    path.write_bytes(img.content)
+
+                    artist = re.sub("<[^>]+>", "", artist)
+
+                    credit = (
+                        f'{page.get("title")} | '
+                        f'{license_name} | {artist}'
+                    )
+
+                    return path, credit
+
+                except requests.RequestException:
+                    continue
+
+        except requests.RequestException:
+            continue
+
+    raise RuntimeError(
+        "No image with identifiable license found after "
+        f"multiple searches for: {query}"
+    )
 
 def font(size):
     return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", size)
