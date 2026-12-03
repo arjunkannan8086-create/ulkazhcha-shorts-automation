@@ -147,19 +147,61 @@ def make_story(topic):
     return story
 
 def commons_image(query, number):
+    """
+    Find a distinct, reusable Wikimedia Commons image.
+    Search the detailed scene phrase first, then progressively simpler
+    scene-specific terms so a long Gemini prompt does not block the run.
+    """
     headers = {
-        "User-Agent": "ULKAZHCHA educational video project/1.0"
+        "User-Agent": "ULKAZHCHA educational video project/1.0 (image sourcing)"
     }
 
-    # Search only for the current scene.
+    # Build sensible fallback searches from the scene prompt.
+    cleaned = re.sub(r"[^a-zA-Z0-9\s-]", " ", query.lower())
+    words = [w for w in cleaned.split() if len(w) > 2]
+    stop_words = {
+        "the", "and", "with", "from", "into", "show", "showing",
+        "close", "shot", "view", "image", "photo", "photograph",
+        "human", "person", "people", "environment", "lighting",
+        "light", "dark", "camera", "background", "detailed"
+    }
+    useful = [w for w in words if w not in stop_words]
+
     search_terms = [
         query,
-        query + " photograph",
-        query + " illustration",
-        query + " scientific illustration",
-        query + " educational image",
-        query + " museum photograph"
+        " ".join(useful[:7]),
+        " ".join(useful[:4]),
+        " ".join(useful[:3]),
     ]
+
+    # Common alternate terms for educational/scientific visual subjects.
+    # These are search fallbacks only; the returned title is still checked.
+    if any(term in cleaned for term in ("goosebump", "goose bump", "piloerection")):
+        search_terms.extend([
+            "goosebumps human skin",
+            "piloerection skin",
+            "human skin hair follicles",
+            "human skin close up"
+        ])
+
+    search_terms.extend([
+        " ".join(useful[:5]) + " photograph",
+        " ".join(useful[:5]) + " illustration"
+    ])
+
+    # Remove empty and duplicate searches while preserving order.
+    search_terms = list(dict.fromkeys(
+        term.strip() for term in search_terms if term.strip()
+    ))
+
+    rejected_terms = (
+        "collage", "montage", "diptych", "triptych",
+        "contact sheet", "split screen", "split-screen",
+        "side by side", "comparison chart", "thumbnail sheet"
+    )
+    allowed_mimes = {
+        "image/jpeg", "image/png", "image/webp"
+    }
 
     for search_term in search_terms:
         params = {
@@ -182,104 +224,87 @@ def commons_image(query, number):
                 timeout=30
             )
             response.raise_for_status()
-
-            pages = response.json().get(
-                "query", {}
-            ).get("pages", {}).values()
-
-            for page in pages:
-                title = page.get("title", "")
-                title_check = title.lower()
-
-                rejected_terms = (
-                    "collage", "montage", "diptych", "triptych",
-                    "contact sheet", "split screen", "split-screen",
-                    "side by side", "comparison chart"
-                )
-
-                if any(term in title_check for term in rejected_terms):
-                    continue
-
-                info = (page.get("imageinfo") or [{}])[0]
-                url = info.get("thumburl") or info.get("url")
-                mime_type = info.get("mime", "")
-
-                # Accept actual image files only.
-                if mime_type not in (
-                    "image/jpeg",
-                    "image/png",
-                    "image/webp",
-                    "image/gif"
-                ):
-                    continue
-
-                if not url:
-                    continue
-
-                meta = info.get("extmetadata", {})
-
-                license_name = meta.get(
-                    "LicenseShortName", {}
-                ).get("value")
-
-                if not license_name:
-                    continue
-
-                artist = meta.get(
-                    "Artist", {}
-                ).get("value", "Artist not listed")
-
-                image_id = (page.get("pageid"), url)
-
-                if image_id in USED_COMMONS_IMAGES:
-                    continue
-
-                try:
-                    img = requests.get(
-                        url,
-                        headers=headers,
-                        timeout=40
-                    )
-                    img.raise_for_status()
-
-                    content_type = img.headers.get(
-                        "content-type", ""
-                    ).split(";")[0].lower()
-
-                    if content_type not in (
-                        "image/jpeg",
-                        "image/png",
-                        "image/webp",
-                        "image/gif"
-                    ):
-                        continue
-
-                    path = OUT / f"source_{number}.jpg"
-                    path.write_bytes(img.content)
-
-                    USED_COMMONS_IMAGES.add(image_id)
-
-                    artist = re.sub("<[^>]+>", "", artist)
-
-                    credit = (
-                        f"{title} | {license_name} | {artist}"
-                    )
-
-                    print(
-                        f"Scene {number + 1}: "
-                        f"{search_term} -> {title}"
-                    )
-
-                    return path, credit
-
-                except requests.RequestException:
-                    continue
-
-        except requests.RequestException:
+            pages = response.json().get("query", {}).get("pages", {}).values()
+        except (requests.RequestException, ValueError) as exc:
+            print(f"Commons search failed for '{search_term}': {exc}")
             continue
 
+        for page in pages:
+            title = page.get("title", "")
+            title_check = title.lower()
+
+            if any(term in title_check for term in rejected_terms):
+                continue
+
+            info = (page.get("imageinfo") or [{}])[0]
+            url = info.get("thumburl") or info.get("url")
+            mime_type = info.get("mime", "").lower()
+
+            if not url or mime_type not in allowed_mimes:
+                continue
+
+            meta = info.get("extmetadata", {})
+            license_name = meta.get("LicenseShortName", {}).get("value")
+            license_url = meta.get("LicenseUrl", {}).get("value", "")
+            if not license_name:
+                continue
+
+            artist = meta.get("Artist", {}).get("value", "Artist not listed")
+            image_id = page.get("pageid")
+
+            if not image_id or image_id in USED_COMMONS_IMAGES:
+                continue
+
+            try:
+                image_response = requests.get(
+                    url,
+                    headers=headers,
+                    timeout=40
+                )
+                image_response.raise_for_status()
+
+                content_type = image_response.headers.get(
+                    "content-type", ""
+                ).split(";")[0].lower()
+
+                if content_type not in allowed_mimes:
+                    continue
+
+                # Validate that the downloaded bytes are a readable image.
+                from io import BytesIO
+                with Image.open(BytesIO(image_response.content)) as check_image:
+                    check_image.verify()
+
+                extension = {
+                    "image/jpeg": ".jpg",
+                    "image/png": ".png",
+                    "image/webp": ".webp"
+                }[content_type]
+
+                path = OUT / f"source_{number}{extension}"
+                path.write_bytes(image_response.content)
+                USED_COMMONS_IMAGES.add(image_id)
+
+                artist = re.sub(r"<[^>]+>", "", artist)
+                license_name = re.sub(r"<[^>]+>", "", license_name)
+                credit = (
+                    f"{title} | {license_name} | {artist} | {license_url}"
+                )
+
+                print(
+                    f"Scene {number + 1}: "
+                    f"matched using '{search_term}' -> {title}"
+                )
+                return path, credit
+
+            except (requests.RequestException, OSError, ValueError) as exc:
+                print(f"Skipped unreadable Commons image '{title}': {exc}")
+                continue
+
     raise RuntimeError(
-        "No unique licensed image found for scene: " + query
+        "No unique licensed Wikimedia Commons image found for scene: "
+        + query
+        + ". Add a more searchable visual description or review this scene."
     )
 
 def font(size):
