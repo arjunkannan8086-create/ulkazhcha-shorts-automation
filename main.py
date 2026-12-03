@@ -1,3 +1,52 @@
+import os
+import csv
+import json
+import re
+import base64
+import subprocess
+import textwrap
+import asyncio
+from pathlib import Path
+
+import requests
+import edge_tts
+import google.generativeai as genai
+
+from PIL import Image, ImageDraw, ImageFont
+from google.oauth2.credentials import Credentials
+from google.auth.transport.requests import Request
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload
+
+
+OUT = Path("output")
+OUT.mkdir(exist_ok=True)
+
+W, H = 1080, 1920
+
+# Keep source images unique within each generated Short.
+USED_COMMONS_IMAGES = set()
+
+
+def run(args):
+    subprocess.run(args, check=True)
+
+
+def get_topic():
+    rows = list(csv.DictReader(open("topics.csv", encoding="utf-8")))
+
+    index_file = Path("topic_index.txt")
+    index = int(index_file.read_text()) if index_file.exists() else 0
+
+    if index >= len(rows):
+        raise RuntimeError(
+            "Topic queue exhausted. Add more rows to topics.csv."
+        )
+
+    index_file.write_text(str(index + 1))
+    return rows[index]["topic"]
+
+
 def make_story(topic):
     genai.configure(api_key=os.environ["GEMINI_API_KEY"])
 
@@ -77,22 +126,129 @@ def make_story(topic):
         "scenes",
         "fact_check_notes"
     ]
+                os.environ["YOUTUBE_TOKEN_B64"]
+        ).decode()
+    )
 
-    for key in required_keys:
-        if key not in story:
-            raise ValueError("Gemini response is missing: " + key)
+    creds = Credentials.from_authorized_user_info(
+        data,
+        scopes=[
+            "https://www.googleapis.com/auth/youtube.upload"
+        ]
+    )
 
-    if len(story["scenes"]) != 14:
-        raise ValueError(
-            "Gemini must generate exactly 14 visual scenes."
+    if creds.expired and creds.refresh_token:
+        creds.refresh(Request())
+
+    youtube = build(
+        "youtube",
+        "v3",
+        credentials=creds
+    )
+
+    body = {
+        "snippet": {
+            "title": story["title"][:100],
+
+            "description": (
+                story["description"]
+                + "\n\nImage credits are provided in the production artifact."
+            ),
+
+            "tags": [
+                "human body facts",
+                "science facts",
+                "ULKAZHCHA",
+                "shorts"
+            ],
+
+            "categoryId": "27"
+        },
+
+        "status": {
+            "privacyStatus": os.getenv(
+                "UPLOAD_PRIVACY",
+                "private"
+            ),
+
+            "selfDeclaredMadeForKids": False
+        }
+    }
+
+    result = youtube.videos().insert(
+        part="snippet,status",
+        body=body,
+        media_body=MediaFileUpload(
+            str(video),
+            mimetype="video/mp4",
+            resumable=True
+        )
+    ).execute()
+
+    video_id = result.get("id", "")
+
+    (OUT / "upload.txt").write_text(
+        "video_id=" + video_id + "\n",
+        encoding="utf-8"
+    )
+
+    print("YOUTUBE_UPLOAD_SUCCESS")
+    print("YouTube video ID:", video_id)
+    print("YouTube Studio:", "https://studio.youtube.com/video/" + video_id + "/edit")
+
+
+def main():
+
+    topic = get_topic()
+
+    story = make_story(topic)
+
+    (OUT / "story.json").write_text(
+        json.dumps(
+            story,
+            indent=2,
+            ensure_ascii=False
+        )
+    )
+
+    (OUT / "fact_check_notes.txt").write_text(
+        "\n".join(
+            story.get("fact_check_notes", [])
+        )
+    )
+
+    cards = []
+    credits = []
+
+    for i, scene in enumerate(story["scenes"][:14]):
+
+        image, credit = commons_image(
+            scene["search"],
+            i
         )
 
-    for index, scene in enumerate(story["scenes"]):
-        if not scene.get("search") or not scene.get("caption"):
-            raise ValueError(
-                f"Scene {index + 1} is missing search or caption."
+        credits.append(credit)
+
+        cards.append(
+            make_card(
+                image,
+                scene["caption"],
+                i
             )
+        )
 
-    print("Story generated successfully:", story["title"])
+    (OUT / "credits.txt").write_text(
+        "\n".join(credits)
+    )
 
-    return story
+    asyncio.run(
+        make_voice(story["narration"])
+    )
+
+    video = render(cards)
+
+    upload(video, story)
+
+
+if __name__ == "__main__":
+    main()
