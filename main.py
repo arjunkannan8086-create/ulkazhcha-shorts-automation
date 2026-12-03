@@ -126,7 +126,359 @@ def make_story(topic):
         "scenes",
         "fact_check_notes"
     ]
-                os.environ["YOUTUBE_TOKEN_B64"]
+
+    for key in required_keys:
+        if key not in story:
+            raise ValueError("Gemini response is missing: " + key)
+
+    if len(story["scenes"]) != 14:
+        raise ValueError(
+            "Gemini must generate exactly 14 visual scenes."
+        )
+
+    for index, scene in enumerate(story["scenes"]):
+        if not scene.get("search") or not scene.get("caption"):
+            raise ValueError(
+                f"Scene {index + 1} is missing search or caption."
+            )
+
+    print("Story generated successfully:", story["title"])
+
+    return story
+
+def commons_image(query, number):
+    headers = {
+        "User-Agent": "ULKAZHCHA educational video project/1.0"
+    }
+
+    # Search only for the current scene.
+    search_terms = [
+        query,
+        query + " photograph",
+        query + " illustration",
+        query + " scientific illustration",
+        query + " educational image",
+        query + " museum photograph"
+    ]
+
+    for search_term in search_terms:
+        params = {
+            "action": "query",
+            "format": "json",
+            "generator": "search",
+            "gsrsearch": search_term,
+            "gsrnamespace": 6,
+            "gsrlimit": 50,
+            "prop": "imageinfo",
+            "iiprop": "url|mime|extmetadata",
+            "iiurlwidth": 1200
+        }
+
+        try:
+            response = requests.get(
+                "https://commons.wikimedia.org/w/api.php",
+                params=params,
+                headers=headers,
+                timeout=30
+            )
+            response.raise_for_status()
+
+            pages = response.json().get(
+                "query", {}
+            ).get("pages", {}).values()
+
+            for page in pages:
+                title = page.get("title", "")
+                title_check = title.lower()
+
+                rejected_terms = (
+                    "collage", "montage", "diptych", "triptych",
+                    "contact sheet", "split screen", "split-screen",
+                    "side by side", "comparison chart"
+                )
+
+                if any(term in title_check for term in rejected_terms):
+                    continue
+
+                info = (page.get("imageinfo") or [{}])[0]
+                url = info.get("thumburl") or info.get("url")
+                mime_type = info.get("mime", "")
+
+                # Accept actual image files only.
+                if mime_type not in (
+                    "image/jpeg",
+                    "image/png",
+                    "image/webp",
+                    "image/gif"
+                ):
+                    continue
+
+                if not url:
+                    continue
+
+                meta = info.get("extmetadata", {})
+
+                license_name = meta.get(
+                    "LicenseShortName", {}
+                ).get("value")
+
+                if not license_name:
+                    continue
+
+                artist = meta.get(
+                    "Artist", {}
+                ).get("value", "Artist not listed")
+
+                image_id = (page.get("pageid"), url)
+
+                if image_id in USED_COMMONS_IMAGES:
+                    continue
+
+                try:
+                    img = requests.get(
+                        url,
+                        headers=headers,
+                        timeout=40
+                    )
+                    img.raise_for_status()
+
+                    content_type = img.headers.get(
+                        "content-type", ""
+                    ).split(";")[0].lower()
+
+                    if content_type not in (
+                        "image/jpeg",
+                        "image/png",
+                        "image/webp",
+                        "image/gif"
+                    ):
+                        continue
+
+                    path = OUT / f"source_{number}.jpg"
+                    path.write_bytes(img.content)
+
+                    USED_COMMONS_IMAGES.add(image_id)
+
+                    artist = re.sub("<[^>]+>", "", artist)
+
+                    credit = (
+                        f"{title} | {license_name} | {artist}"
+                    )
+
+                    print(
+                        f"Scene {number + 1}: "
+                        f"{search_term} -> {title}"
+                    )
+
+                    return path, credit
+
+                except requests.RequestException:
+                    continue
+
+        except requests.RequestException:
+            continue
+
+    raise RuntimeError(
+        "No unique licensed image found for scene: " + query
+    )
+
+def font(size):
+    return ImageFont.truetype(
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        size
+    )
+
+
+def make_card(source, caption, number):
+
+    # Preserve the complete source image.
+    source_image = Image.open(source).convert("RGB")
+
+    # Create a dark neutral background.
+    im = Image.new("RGB", (W, H))
+
+    pixels = im.load()
+
+    for y in range(H):
+        shade = int(18 + 17 * (y / H))
+
+        for x in range(W):
+            pixels[x, y] = (
+                shade,
+                shade + 2,
+                shade + 5
+            )
+
+    # Fit the complete image inside the viewing area.
+    # No cropping and no enlargement beyond the original size.
+    source_image.thumbnail(
+        (960, 1280),
+        Image.Resampling.LANCZOS
+    )
+
+    x = (W - source_image.width) // 2
+
+    y = 175 + (1280 - source_image.height) // 2
+
+    im.paste(source_image, (x, y))
+
+    draw = ImageDraw.Draw(im)
+
+    # Channel label.
+    draw.rounded_rectangle(
+        (55, 55, 455, 135),
+        radius=22,
+        fill=(255, 205, 0)
+    )
+
+    draw.text(
+        (78, 77),
+        f"ULKAZHCHA  {number + 1}/14",
+        font=font(28),
+        fill="black"
+    )
+
+    # Dedicated caption area.
+    draw.rounded_rectangle(
+        (45, 1510, W - 45, 1855),
+        radius=30,
+        fill=(8, 10, 14)
+    )
+
+    lines = textwrap.wrap(
+        caption.upper(),
+        24
+    )[:3]
+
+    line_height = 78
+
+    total_height = len(lines) * line_height
+
+    y_text = 1680 - total_height // 2
+
+    for line in lines:
+
+        bbox = draw.textbbox(
+            (0, 0),
+            line,
+            font=font(58),
+            stroke_width=1
+        )
+
+        text_width = bbox[2] - bbox[0]
+
+        draw.text(
+            ((W - text_width) // 2, y_text),
+            line,
+            font=font(58),
+            fill="white",
+            stroke_width=1,
+            stroke_fill=(0, 0, 0)
+        )
+
+        y_text += line_height
+
+    out = OUT / f"card_{number}.jpg"
+
+    im.save(out, quality=94)
+
+    return out
+
+
+async def make_voice(text):
+
+    voice = os.getenv(
+        "TTS_VOICE",
+        "en-US-ChristopherNeural"
+    )
+
+    await edge_tts.Communicate(
+        text,
+        voice,
+        rate="+3%"
+    ).save(str(OUT / "voice.mp3"))
+
+
+def render(cards):
+
+    clips = []
+
+    for i, card in enumerate(cards):
+
+        clip = OUT / f"clip_{i}.mp4"
+
+        # Static frame:
+        # No zoom, no pan, and no cropping.
+        vf = (
+            "scale=1080:1920:flags=lanczos,"
+            "setsar=1,"
+            "format=yuv420p"
+        )
+
+        run([
+            "ffmpeg",
+            "-y",
+            "-loop", "1",
+            "-framerate", "30",
+            "-i", str(card),
+            "-t", "3",
+            "-vf", vf,
+            "-r", "30",
+            "-an",
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-crf", "19",
+            str(clip)
+        ])
+
+        clips.append(clip)
+
+    concat = OUT / "clips.txt"
+
+    concat.write_text(
+        "".join(
+            "file '" + str(p.resolve()) + "'\n"
+            for p in clips
+        )
+    )
+
+    silent = OUT / "silent.mp4"
+
+    run([
+        "ffmpeg",
+        "-y",
+        "-f", "concat",
+        "-safe", "0",
+        "-i", str(concat),
+        "-c", "copy",
+        str(silent)
+    ])
+
+    final = OUT / "short.mp4"
+
+    run([
+        "ffmpeg",
+        "-y",
+        "-i", str(silent),
+        "-i", str(OUT / "voice.mp3"),
+        "-map", "0:v",
+        "-map", "1:a",
+        "-c:v", "copy",
+        "-c:a", "aac",
+        "-b:a", "192k",
+        "-shortest",
+        "-movflags", "+faststart",
+        str(final)
+    ])
+
+    return final
+
+
+def upload(video, story):
+
+    data = json.loads(
+        base64.b64decode(
+            os.environ["YOUTUBE_TOKEN_B64"]
         ).decode()
     )
 
